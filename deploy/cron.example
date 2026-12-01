@@ -1,0 +1,9 @@
+# Alternative to the systemd timer: crontab of the wikisite user (crontab -e).
+# Do NOT wrap the call in `flock` on .update.lock: update.sh takes this lock itself, and an outer flock would make it exit doing nothing.
+PATH=/usr/local/bin:/usr/bin:/bin
+CONTENT_DIR=/srv/backend-wiki/wiki
+BASE_PATH=/
+# Set these BEFORE updating the code, otherwise all pages are published and links to your own wikis stay external:
+# EXCLUDE=<comma-separated globs, e.g. private/**>
+# OWN_WIKIS=<owner/repo[,owner/repo]>
+*/15 * * * * /srv/backend-wiki/app/scripts/update.sh >> /srv/backend-wiki/update.log 2>&1

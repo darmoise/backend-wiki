@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic update of backend-wiki site
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+# Persistent has no effect on monotonic timers (OnBootSec/OnUnitActiveSec); kept in case you switch to OnCalendar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

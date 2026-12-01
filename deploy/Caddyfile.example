@@ -1,0 +1,111 @@
+# Caddy >= 2.8 (log_skip is required). Caddy obtains HTTPS certificates itself (the domain must point to the server, ports 80/443 open).
+# The syntax of the /llm/ block (handle + named matchers + uri replace + header_up) is NOT VERIFIED: run `caddy validate --config Caddyfile`.
+# Replace wiki.example.com with your domain.
+
+(llm_upstream) {
+	# Path /llm/v1/... -> API path. Only two exact paths are allowed (see below).
+	# Replace /v1 with the path of your OpenAI-compatible API.
+	uri replace /llm/v1 /v1
+	reverse_proxy https://router.example.com {
+		header_up Host {upstream_hostport}
+		# The upstream API must not see the site or the client IP; Authorization is passed through as is.
+		header_up -Origin
+		header_up -Referer
+		header_up -Cookie
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Proto
+		header_up -X-Forwarded-Host
+		header_up -Forwarded
+		header_up -X-Real-IP
+		# SSE: no buffering. TLS verification of the upstream is on by default.
+		flush_interval -1
+		transport http {
+			response_header_timeout 300s
+			read_timeout 300s
+		}
+	}
+}
+
+wiki.example.com {
+	root * /srv/backend-wiki/app/current
+
+	# The CSP is sent as a header (and duplicated by a meta tag in the HTML; the intersection applies).
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# File names have no hashes: moderate max-age, not immutable. HTML is always revalidated.
+	@assets path /assets/* /pagefind/*
+	header @assets Cache-Control "public, max-age=3600"
+	@pages not path /assets/* /pagefind/* /llm/*
+	header @pages Cache-Control "no-cache"
+
+	# No compression on /llm/ (SSE).
+	@compress not path /llm/*
+	encode @compress zstd gzip
+
+	# Access log without /llm/ (logs must not contain anything about requests carrying a key). Caddy redacts Authorization/Cookie anyway.
+	log {
+		output file /var/log/caddy/wiki.access.log
+	}
+
+	# Proxy to the OpenAI-compatible API (default Base URL /llm/v1): only POST /llm/v1/chat/completions and GET /llm/v1/models.
+	# handle (not handle_path): the /llm prefix is not stripped, matchers work on the full path.
+	handle /llm/* {
+		log_skip
+		request_body {
+			max_size 1MB
+		}
+		@chat {
+			method POST
+			path /llm/v1/chat/completions
+		}
+		@models {
+			method GET
+			path /llm/v1/models
+		}
+		@known path /llm/v1/chat/completions /llm/v1/models
+
+		handle @chat {
+			import llm_upstream
+		}
+		handle @models {
+			import llm_upstream
+		}
+		# Known path, wrong method
+		handle @known {
+			respond "Method Not Allowed" 405
+		}
+		# Everything else (including /embeddings)
+		handle {
+			respond "Not Found" 404
+		}
+	}
+
+	# A per-IP request limit is not available in Caddy without third-party modules: use nginx (limit_req)
+	# or a Caddy build with the rate_limit module (xcaddy build --with github.com/mholt/caddy-ratelimit), or a firewall/fail2ban.
+
+	# Do not serve build service files
+	@hidden path /build-report.json /.wiki-site-build
+	handle @hidden {
+		respond "Not Found" 404
+	}
+
+	handle {
+		file_server
+	}
+
+	handle_errors {
+		rewrite * /404.html
+		file_server
+	}
+
+	# Optional protection of the whole site (not required; the key is stored only in the browser):
+	# basic_auth {
+	#	user <hash from: caddy hash-password>
+	# }
+}

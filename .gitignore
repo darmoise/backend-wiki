@@ -1,0 +1,18 @@
+node_modules/
+dist/
+releases/
+current
+current.tmp
+.update.lock
+.env
+.node-runtime/
+.npm-cache/
+.tmp-ref/
+build-report.json
+dist.zip
+dist.zip.tmp-*
+
+# IDE
+.idea/
+.vscode/
+*.iml

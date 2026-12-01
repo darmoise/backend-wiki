@@ -1,0 +1,110 @@
+name: Build dist.zip
+
+on:
+  gollum:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build dist.zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      APP_DIR: ${{ github.workspace }}/app
+      WIKI_DIR: ${{ github.workspace }}/wiki
+      RETENTION_DAYS: 14
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Checkout wiki
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Test
+        working-directory: app
+        run: npm test
+
+      - name: Pack dist.zip
+        working-directory: app
+        env:
+          CONTENT_DIR: ${{ github.workspace }}/wiki
+          BASE_PATH: /
+          EXCLUDE: ${{ vars.EXCLUDE }}
+          OWN_WIKIS: ${{ vars.OWN_WIKIS || github.repository }}
+          SITE_TITLE: ${{ vars.SITE_TITLE }}
+        run: |
+          npm run pack 2>&1 | tee "$RUNNER_TEMP/pack.log"
+
+      - name: Upload dist.zip
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/dist.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: ${{ env.RETENTION_DAYS }}
+          overwrite: true
+
+      - name: Summary
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          zip="$APP_DIR/dist.zip"
+          excluded=$(node -p "require(process.argv[1]).excludedCount" "$APP_DIR/build-report.json" 2>/dev/null || echo "?")
+          size=$(stat -c %s "$zip")
+          files=$(unzip -Z1 "$zip" | grep -vc '/$' || true)
+          app_sha=$(git -C "$APP_DIR" rev-parse HEAD)
+          wiki_sha=$(git -C "$WIKI_DIR" rev-parse HEAD)
+          {
+            echo "## dist.zip is ready"
+            echo
+            echo "| Parameter | Value |"
+            echo "|---|---|"
+            echo "| Size | $(numfmt --to=iec-i --suffix=B "$size") ($size bytes) |"
+            echo "| Files in the archive | $files |"
+            echo "| Application (SHA) | \`$app_sha\` |"
+            echo "| Wiki (SHA) | \`$wiki_sha\` |"
+            echo "| Trigger | $EVENT_NAME |"
+            echo
+            echo "Excluded pages: $excluded"
+            echo
+            echo "Download: the **Artifacts** section at the bottom of this page -> \`dist.zip\` (GitHub login required; kept for $RETENTION_DAYS days)."
+            if [ -n "$ARTIFACT_URL" ]; then echo "Direct link (after login): $ARTIFACT_URL"; fi
+            echo
+            echo "Cloudflare Pages: Workers & Pages -> Create -> Pages -> Upload assets -> drag in \`dist.zip\`."
+            echo "Note: there is no \`_headers\` file, the CSP is only in the meta tag (see README)."
+            warn=$(grep -F '[pack] WARNING' "$RUNNER_TEMP/pack.log" || true)
+            if [ -n "$warn" ]; then echo; echo "pack warnings:"; echo '```'; echo "$warn"; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"

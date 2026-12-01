@@ -1,0 +1,28 @@
+# Install: sudo cp deploy/backend-wiki-update.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload
+#            sudo systemctl enable --now backend-wiki-update.timer
+# Adjust the paths and the user (wikisite) to your setup; the user owns /srv/backend-wiki.
+[Unit]
+Description=Update backend-wiki site (git pull wiki, build, switch release)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=wikisite
+Group=wikisite
+WorkingDirectory=/srv/backend-wiki/app
+Environment=CONTENT_DIR=/srv/backend-wiki/wiki
+Environment=BASE_PATH=/
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Set these BEFORE updating the code, otherwise all pages are published and links to your own wikis stay external:
+# Environment=EXCLUDE=<comma-separated globs, e.g. private/**>
+# Environment=OWN_WIKIS=<owner/repo[,owner/repo]>
+# Changing BASE_PATH, EXCLUDE or OWN_WIKIS (see Environment above) triggers a rebuild automatically; to force: scripts/update.sh --force
+ExecStart=/srv/backend-wiki/app/scripts/update.sh
+TimeoutStartSec=15min
+# If Node is installed in a home directory (nvm), remove ProtectHome.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/backend-wiki
